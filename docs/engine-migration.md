@@ -49,7 +49,7 @@ The router passes the engine the principal `requireAuth` resolved. The spec ther
 
 - The engine keeps GitHub's answer whole, less every URL key but `html_url`. The handler rebuilt a fixed set of fields.
 - An answer that lacks an `id` or a `path`, on the read or on any listed workflow, is stored. The handler passed it through.
-- A listing page past 10 or a `per_page` past multiple forwards as `passthrough`. The handler accepted any `per_page` and capped only the page.
+- A `per_page` outside the spec's range forwards as `passthrough`. The handler accepted any `per_page` and capped only the page.
 - An id that is too long or holds a control byte reaches the router's fallback, which forwards it with the reason `unrouted` and without `requireAuth`. The handler forwarded it with the reason `unmodeled-path`.
 - The `workflows_cache` table stays in the schema and nothing reads it.
 
