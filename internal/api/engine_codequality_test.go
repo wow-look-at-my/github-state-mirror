@@ -24,7 +24,7 @@ func defaultCodeQualityUpstream(w http.ResponseWriter, _ *http.Request) {
 
 const codeQualityTarget = "/repos/org1/repo1/code-quality/setup"
 
-func TestCachedCodeQualitySetup_MissAbsorbHit(t *testing.T) {
+func TestEngineCodeQualitySetup_MissAbsorbHit(t *testing.T) {
 	router, _, _, u := respCacheStack(t)
 
 	w1 := do(t, router, authedReq("GET", codeQualityTarget, nil))
@@ -43,7 +43,7 @@ func TestCachedCodeQualitySetup_MissAbsorbHit(t *testing.T) {
 
 // The not-configured answer is a real, cacheable verdict — it is exactly what
 // a fleet enrolment sweep is asking for.
-func TestCachedCodeQualitySetup_NotConfiguredIsCacheable(t *testing.T) {
+func TestEngineCodeQualitySetup_NotConfiguredIsCacheable(t *testing.T) {
 	router, _, _, u := respCacheStack(t)
 	u.codeQuality = func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -62,7 +62,7 @@ func TestCachedCodeQualitySetup_NotConfiguredIsCacheable(t *testing.T) {
 // A write is the ONLY change signal the mirror can see, so proxying must drop
 // the row. Otherwise a caller reads its own stale config for the TTL. Every
 // write spelling counts: a method that only proxies is a silent staleness hole.
-func TestCachedCodeQualitySetup_ProxiedWriteFlushes(t *testing.T) {
+func TestEngineCodeQualitySetup_ProxiedWriteFlushes(t *testing.T) {
 	for _, method := range []string{"PATCH", "PUT", "DELETE"} {
 		t.Run(method, func(t *testing.T) {
 			router, _, _, u := respCacheStack(t)
@@ -74,7 +74,7 @@ func TestCachedCodeQualitySetup_ProxiedWriteFlushes(t *testing.T) {
 			req := authedReq(method, codeQualityTarget, strings.NewReader(`{"state":"not-configured"}`))
 			wp := do(t, router, req)
 			require.Less(t, wp.Code, 500)
-			assert.Empty(t, wp.Header().Get(cacheHeader), "a write is proxied, never served from cache")
+			assert.Equal(t, "purge", wp.Header().Get(cacheHeader), "a write is proxied, never served from cache")
 
 			assert.Equal(t, "miss", do(t, router, authedReq("GET", codeQualityTarget, nil)).Header().Get(cacheHeader),
 				"a proxied write must flush the row")
@@ -83,44 +83,59 @@ func TestCachedCodeQualitySetup_ProxiedWriteFlushes(t *testing.T) {
 }
 
 // A repository event (rename/visibility/delete) flushes it repo-wide.
-func TestCachedCodeQualitySetup_RepositoryEventFlushes(t *testing.T) {
+func TestEngineCodeQualitySetup_RepositoryEventFlushes(t *testing.T) {
 	router, _, _, _ := respCacheStack(t)
 
 	do(t, router, authedReq("GET", codeQualityTarget, nil))
 	require.Equal(t, "hit", do(t, router, authedReq("GET", codeQualityTarget, nil)).Header().Get(cacheHeader))
 
-	postWebhook(t, router, "repository", `{"action":"edited","repository":{"name":"repo1","owner":{"login":"org1"}}}`)
+	postWebhookJSON(t, router, "repository", map[string]any{"action": "edited", "repository": tagsRepo(1)})
 
 	assert.Equal(t, "miss", do(t, router, authedReq("GET", codeQualityTarget, nil)).Header().Get(cacheHeader))
 }
 
-// A ("not available for this caller") is relayed and never stored: nothing
-// observable would tell us when the feature becomes available.
-func TestCachedCodeQualitySetup_NonOKRelayedUnstored(t *testing.T) {
+// The engine remembers it for that token for the deny window, and never
+// stores it as the repository's answer.
+func TestEngineCodeQualitySetup_ForbiddenIsTheCallersOwnRefusal(t *testing.T) {
 	router, _, _, u := respCacheStack(t)
 	u.codeQuality = func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusForbidden)
 		_, _ = w.Write([]byte(`{"message":"Code Quality is not available for this repository"}`))
 	}
 
-	for i := 1; i <= 2; i++ {
+	for range 2 {
 		w := do(t, router, authedReq("GET", codeQualityTarget, nil))
 		require.Equal(t, http.StatusForbidden, w.Code)
-		assert.Empty(t, w.Header().Get(cacheHeader))
-		assert.Equal(t, int32(i), atomic.LoadInt32(&u.codeQualityHits), "a 403 must never be answered from cache")
+		assert.NotEqual(t, "hit", w.Header().Get(cacheHeader))
+	}
+	assert.Equal(t, int32(1), atomic.LoadInt32(&u.codeQualityHits), "the token's refusal is remembered for the deny window")
+}
+
+func TestEngineCodeQualitySetup_NotFoundRelayedUnstored(t *testing.T) {
+	router, _, _, u := respCacheStack(t)
+	u.codeQuality = func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"message":"Not Found"}`))
+	}
+
+	for i := 1; i <= 2; i++ {
+		w := do(t, router, authedReq("GET", codeQualityTarget, nil))
+		require.Equal(t, http.StatusNotFound, w.Code)
+		assert.NotEqual(t, "hit", w.Header().Get(cacheHeader))
+		assert.Equal(t, int32(i), atomic.LoadInt32(&u.codeQualityHits))
 	}
 }
 
-func TestCachedCodeQualitySetup_ShapeGuardsPassThrough(t *testing.T) {
+func TestEngineCodeQualitySetup_ShapeGuardsPassThrough(t *testing.T) {
 	router, _, _, _ := respCacheStack(t)
 
 	w := do(t, router, authedReq("GET", codeQualityTarget+"?x=1", nil))
-	assert.Empty(t, w.Header().Get(cacheHeader), "the endpoint takes no parameters, so any is unmodeled")
+	assert.Equal(t, "passthrough", w.Header().Get(cacheHeader), "the endpoint takes no parameters, so any is unmodeled")
 
 	req := httptest.NewRequest("GET", codeQualityTarget, nil)
 	req.Header.Set("Authorization", "Bearer "+testToken)
 	req.Header.Set("Accept", "application/vnd.github.raw")
-	assert.Empty(t, do(t, router, req).Header().Get(cacheHeader))
+	assert.Equal(t, "passthrough", do(t, router, req).Header().Get(cacheHeader))
 }
 
 //go:embed testdata/default-code-quality-upstream.json

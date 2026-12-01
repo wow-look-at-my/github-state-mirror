@@ -184,6 +184,104 @@
 	</route>
 
 	<!--
+		One label of a repository. The name is the key as the path spells it.
+		GitHub answers every case of a name, so one label can hold several rows.
+	-->
+	<resource name="label" store="document" ttl="24h">
+		<key name="owner" fold="true"/>
+		<key name="repo" fold="true"/>
+		<key name="name"/>
+		<drop key="url"/>
+		<drop key="*_url"/>
+		<reveal>
+			<probe method="GET" path="/repos/{{ .key.owner }}/{{ .key.repo }}"/>
+			<grant ttl="24h"/>
+			<deny ttl="5m"/>
+		</reveal>
+	</resource>
+
+	<!-- A missing label is relayed and not stored, so a label made later is served at once. -->
+	<route method="GET" path="/repos/{owner}/{repo}/labels/{name}" resource="label"/>
+
+	<!--
+		An edit or a delete drops every label of the repository. The path names
+		the label {label}, not {name}, so the purge keys on the repository: an
+		edit can rename, and the other spellings of a name are rows too.
+	-->
+	<purge method="PATCH" path="/repos/{owner}/{repo}/labels/{label}" resource="label"/>
+	<purge method="DELETE" path="/repos/{owner}/{repo}/labels/{label}" resource="label"/>
+
+	<!--
+		The Code Quality configuration of a repository. No delivery states it,
+		so the TTL is the bound and not a backstop.
+	-->
+	<resource name="code_quality_setup" store="document" ttl="1h">
+		<key name="owner" fold="true"/>
+		<key name="repo" fold="true"/>
+		<drop key="url"/>
+		<drop key="*_url"/>
+		<reveal>
+			<probe method="GET" path="/repos/{{ .key.owner }}/{{ .key.repo }}"/>
+			<grant ttl="24h"/>
+			<deny ttl="5m"/>
+		</reveal>
+	</resource>
+
+	<route method="GET" path="/repos/{owner}/{repo}/code-quality/setup" resource="code_quality_setup"/>
+
+	<!-- A write drops the row, so the caller never reads back its old configuration. -->
+	<purge method="PATCH" path="/repos/{owner}/{repo}/code-quality/setup" resource="code_quality_setup"/>
+	<purge method="PUT" path="/repos/{owner}/{repo}/code-quality/setup" resource="code_quality_setup"/>
+	<purge method="DELETE" path="/repos/{owner}/{repo}/code-quality/setup" resource="code_quality_setup"/>
+
+	<!--
+		The README of the repository root and of a directory, at a ref. The ref
+		is the key as the caller spelled it, and an empty ref is the default
+		branch. A 404 is stored, because a repository with no README is common.
+		A 451 is a block on the repository and is stored too.
+	-->
+	<resource name="readme" store="document" ttl="6h">
+		<key name="owner" fold="true"/>
+		<key name="repo" fold="true"/>
+		<key name="ref"/>
+		<drop key="url"/>
+		<drop key="*_url"/>
+		<drop key="_links"/>
+		<reveal>
+			<probe method="GET" path="/repos/{{ .key.owner }}/{{ .key.repo }}"/>
+			<grant ttl="24h"/>
+			<deny ttl="5m"/>
+		</reveal>
+	</resource>
+
+	<resource name="readme_dir" store="document" ttl="6h">
+		<key name="owner" fold="true"/>
+		<key name="repo" fold="true"/>
+		<key name="dir"/>
+		<key name="ref"/>
+		<drop key="url"/>
+		<drop key="*_url"/>
+		<drop key="_links"/>
+		<reveal>
+			<probe method="GET" path="/repos/{{ .key.owner }}/{{ .key.repo }}"/>
+			<grant ttl="24h"/>
+			<deny ttl="5m"/>
+		</reveal>
+	</resource>
+
+	<route method="GET" path="/repos/{owner}/{repo}/readme" resource="readme">
+		<param name="ref" type="text" default="" key="true"/>
+		<absorb status="404"/>
+		<absorb status="451"/>
+	</route>
+
+	<route method="GET" path="/repos/{owner}/{repo}/readme/{dir*}" resource="readme_dir">
+		<param name="ref" type="text" default="" key="true"/>
+		<absorb status="404"/>
+		<absorb status="451"/>
+	</route>
+
+	<!--
 		The host posts every delivery it applies to this path. The router
 		never sends a request here.
 	-->
@@ -300,6 +398,90 @@
 			<key field="owner">repository.owner.login</key>
 			<key field="repo">repository.name</key>
 			<invalidate reason="the payload states the repository, never its workflows"/>
+		</event>
+
+		<!--
+			Any label action drops the repository's labels. An edit can rename,
+			so the payload names two rows, and every case of a name is a row. A
+			drop is the same whatever the order.
+		-->
+		<event type="label" resource="label" unordered="true">
+			<subject>label:<value name="payload.repository.full_name"/></subject>
+			<key field="owner">repository.owner.login</key>
+			<key field="repo">repository.name</key>
+			<invalidate reason="an edit can rename the label, and a name answers under every case"/>
+		</event>
+
+		<event type="repository" resource="label" clock="repository.updated_at">
+			<subject>label-repo:<value name="payload.repository.full_name"/></subject>
+			<key field="owner">repository.owner.login</key>
+			<key field="repo">repository.name</key>
+			<invalidate reason="the payload states the repository, never its labels"/>
+		</event>
+
+		<event type="repository" resource="code_quality_setup" clock="repository.updated_at">
+			<subject>code-quality-repo:<value name="payload.repository.full_name"/></subject>
+			<key field="owner">repository.owner.login</key>
+			<key field="repo">repository.name</key>
+			<invalidate reason="the payload states the repository, never its Code Quality configuration"/>
+		</event>
+
+		<!--
+			A push to a branch or a tag drops the README rows of that ref under
+			each spelling GitHub accepts. A push to the default branch also drops
+			the rows of the empty ref. The payload names changed files, never
+			their content, and the content is the answer.
+		-->
+		<event type="push" resource="readme" clock="repository.pushed_at"
+			when='{{ and (or (hasPrefix "refs/heads/" .payload.ref) (hasPrefix "refs/tags/" .payload.ref)) (not (empty .payload.repository.default_branch)) }}'>
+			<subject>readme:<value name="payload.repository.full_name"/></subject>
+			<key field="owner">repository.owner.login</key>
+			<key field="repo">repository.name</key>
+			<key field="ref" each="true" expr='{{ $r := .payload.ref }}{{ if hasPrefix "refs/tags/" $r }}{{ $n := trimPrefix "refs/tags/" $r }}{{ toJson (list $n (print "tags/" $n) $r) }}{{ else }}{{ $n := trimPrefix "refs/heads/" $r }}{{ if eq $n .payload.repository.default_branch }}{{ toJson (list $n (print "heads/" $n) $r "") }}{{ else }}{{ toJson (list $n (print "heads/" $n) $r) }}{{ end }}{{ end }}'/>
+			<invalidate reason="the payload names changed files and never their content"/>
+		</event>
+
+		<event type="push" resource="readme_dir" clock="repository.pushed_at"
+			when='{{ and (or (hasPrefix "refs/heads/" .payload.ref) (hasPrefix "refs/tags/" .payload.ref)) (not (empty .payload.repository.default_branch)) }}'>
+			<subject>readme-dir:<value name="payload.repository.full_name"/></subject>
+			<key field="owner">repository.owner.login</key>
+			<key field="repo">repository.name</key>
+			<key field="ref" each="true" expr='{{ $r := .payload.ref }}{{ if hasPrefix "refs/tags/" $r }}{{ $n := trimPrefix "refs/tags/" $r }}{{ toJson (list $n (print "tags/" $n) $r) }}{{ else }}{{ $n := trimPrefix "refs/heads/" $r }}{{ if eq $n .payload.repository.default_branch }}{{ toJson (list $n (print "heads/" $n) $r "") }}{{ else }}{{ toJson (list $n (print "heads/" $n) $r) }}{{ end }}{{ end }}'/>
+			<invalidate reason="the payload names changed files and never their content"/>
+		</event>
+
+		<!--
+			A push to another kind of ref, or one that does not name the default
+			branch, cannot say which empty-ref rows moved. It drops every ref.
+		-->
+		<event type="push" resource="readme" clock="repository.pushed_at"
+			when='{{ not (and (or (hasPrefix "refs/heads/" .payload.ref) (hasPrefix "refs/tags/" .payload.ref)) (not (empty .payload.repository.default_branch))) }}'>
+			<subject>readme-all:<value name="payload.repository.full_name"/></subject>
+			<key field="owner">repository.owner.login</key>
+			<key field="repo">repository.name</key>
+			<invalidate reason="the payload names no branch or tag, or not the default branch, so no ref can be singled out"/>
+		</event>
+
+		<event type="push" resource="readme_dir" clock="repository.pushed_at"
+			when='{{ not (and (or (hasPrefix "refs/heads/" .payload.ref) (hasPrefix "refs/tags/" .payload.ref)) (not (empty .payload.repository.default_branch))) }}'>
+			<subject>readme-dir-all:<value name="payload.repository.full_name"/></subject>
+			<key field="owner">repository.owner.login</key>
+			<key field="repo">repository.name</key>
+			<invalidate reason="the payload names no branch or tag, or not the default branch, so no ref can be singled out"/>
+		</event>
+
+		<event type="repository" resource="readme" clock="repository.updated_at">
+			<subject>readme-repo:<value name="payload.repository.full_name"/></subject>
+			<key field="owner">repository.owner.login</key>
+			<key field="repo">repository.name</key>
+			<invalidate reason="a rename, a transfer or a block changes every README answer, and the payload states none"/>
+		</event>
+
+		<event type="repository" resource="readme_dir" clock="repository.updated_at">
+			<subject>readme-dir-repo:<value name="payload.repository.full_name"/></subject>
+			<key field="owner">repository.owner.login</key>
+			<key field="repo">repository.name</key>
+			<invalidate reason="a rename, a transfer or a block changes every README answer, and the payload states none"/>
 		</event>
 	</events>
 </mirror>

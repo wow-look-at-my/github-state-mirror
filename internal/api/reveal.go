@@ -40,11 +40,8 @@ const (
 	denyKindGitRef            = "git_ref"             // GET /repos/{owner}/{repo}/git/ref/{ref}
 	denyKindRunJobs           = "run_jobs"            // GET /repos/{owner}/{repo}/actions/runs/{run_id}/jobs
 	denyKindWorkflowJob       = "workflow_job"        // GET /repos/{owner}/{repo}/actions/jobs/{job_id}
-	denyKindCodeQuality       = "code_quality"        // GET /repos/{owner}/{repo}/code-quality/setup
-	denyKindLabel             = "label"               // GET /repos/{owner}/{repo}/labels/{name}
 	denyKindSingleCheckRun    = "check_run"           // GET /repos/{owner}/{repo}/check-runs/{check_run_id}
 	denyKindMatchingRefs      = "matching_refs"       // GET /repos/{owner}/{repo}/git/matching-refs/heads/*
-	denyKindReadme            = "readme"              // GET /repos/{owner}/{repo}/readme[/{dir}]
 	denyKindWorkflowRun       = "workflow_run"        // GET /repos/{owner}/{repo}/actions/runs/{run_id}
 	denyKindRunLogs           = "run_logs"            // GET /repos/{owner}/{repo}/actions/runs/{run_id}/logs
 	denyKindJobLogs           = "job_logs"            // GET /repos/{owner}/{repo}/actions/jobs/{job_id}/logs
