@@ -34,7 +34,6 @@ func (d *WebhookDispatcher) invalidateResponseCaches(ctx context.Context, event 
 		scope := owner + "/" + repo
 		flush("contents cache", scope, d.store.InvalidateContentsCache(ctx, owner, repo))
 		flush("readme cache", scope, d.store.InvalidateReadmeCache(ctx, owner, repo))
-		flush("workflows cache", scope, d.store.InvalidateWorkflowsCache(ctx, owner, repo))
 		flush("owner repos cache", scope, d.store.InvalidateOwnerReposCache(ctx, owner))
 		flush("org property values cache", scope, d.store.InvalidateOrgPropertyValues(ctx, owner))
 		flush("commits list cache", scope, d.store.InvalidateCommitsListCache(ctx, owner, repo))
@@ -241,9 +240,6 @@ func (d *WebhookDispatcher) invalidateForPush(ctx context.Context, event webhook
 			}
 		}
 	}
-
-	// A push names changed FILES. A file maps to a workflow id only through the answer this caches, so repo-wide is the finest grain there is.
-	flush("workflows cache", scope, d.store.InvalidateWorkflowsCache(ctx, owner, repo))
 
 	d.applyOrFlushBranchesList(ctx, scope, owner, repo, refName, after, isTag)
 	// matching_refs_cache has no narrower per-ref target than the branches listing does, so it rides the same repo-wide flush.
