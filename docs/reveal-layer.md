@@ -29,6 +29,18 @@ The truth store is global (one row per resource. Webhooks and any caller's fetch
 
 The probe costs one upstream call on a principal's FIRST touch of a non-public repo (per grant TTL). It also heals unknown-visibility rows, since the probe response carries visibility for everyone's benefit.
 
+## A grant is the user's, the proof is the token's
+
+A `user:<id>` principal covers every token of that user. Those tokens do not read the same private repos: a fine-grained token names its repositories, and a classic token may lack the `repo` scope. A grant earned through one token must not show a repo to another.
+
+Step 2 therefore asks for a second row when the principal starts `user:`: an `access_grants` row keyed by the token's own fingerprint (`tokenGrantKey`). A token without one goes to the probe, with its own token. A probe that answers records both rows. A probe that GitHub refuses records its deny verdict under the fingerprint, not under the user, so the user's other tokens keep their access.
+
+An `app:<id>` principal and a fingerprint principal skip this step. The first is one app's own tokens, and the second is already one token.
+
+The cost is one probe per token per repo per grant TTL. Without it, a token that cannot read a private repo was served that repo's cached state. Its upstream 404 on a missing-or-hidden sub-resource was also stored as global truth: `simple-llm-ui` saw an existing branch answer "Not Found" for a day.
+
+The GraphQL org-repos query reads grants by principal alone and does not take this step.
+
 ## `KindOrgRepos` (`internal/sync/registry.go`)
 
 A PRINCIPAL's org list-sync marker (actor = principal, key = org login): freshness of that principal's grant set for the owner. The fetch refreshes global truth as a side effect. (The `/pulls` list's completeness marker lives in its own table, `pulls_list_cache` -- that route absorbs the caller's own request rather than running a fetcher.)

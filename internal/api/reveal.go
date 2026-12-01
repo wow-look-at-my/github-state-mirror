@@ -8,9 +8,11 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/wow-look-at-my/github-state-mirror/internal/actor"
+	"github.com/wow-look-at-my/github-state-mirror/internal/ghclient"
 	"github.com/wow-look-at-my/github-state-mirror/internal/ghdata"
 	"github.com/wow-look-at-my/github-state-mirror/internal/webhook"
 )
@@ -89,6 +91,15 @@ func (h *handlers) reveal(r *http.Request, owner, repo, kind, resourceKey string
 			slog.Warn("reveal: grant lookup failed", "principal", actor.Short(principal), "repo", owner+"/"+repo, "error", err, principalNameAttr(ctx))
 			return revealError, ghdata.DenyVerdict{}, false
 		}
+		// A user's grant came from one of the user's tokens. It reveals the repo
+		// to another token only when that token has its own proof.
+		if tk := tokenGrantKey(r, principal); ok && tk != "" {
+			ok, err = h.store.HasGrant(ctx, tk, owner, repo, now)
+			if err != nil {
+				slog.Warn("reveal: token grant lookup failed", "principal", actor.Short(principal), "repo", owner+"/"+repo, "error", err, principalNameAttr(ctx))
+				return revealError, ghdata.DenyVerdict{}, false
+			}
+		}
 		if ok {
 			return revealAllowed, ghdata.DenyVerdict{}, false
 		}
@@ -149,6 +160,12 @@ func (h *handlers) probeRepoAccess(r *http.Request, principal, owner, repo, kind
 				return revealError, ghdata.DenyVerdict{}, false
 			}
 		}
+		if tk := tokenGrantKey(r, principal); tk != "" {
+			if err := h.store.RecordGrant(ctx, tk, owner, repo, ghdata.GrantSourceProbe, now); err != nil {
+				slog.Warn("reveal probe: record token grant failed", "principal", actor.Short(principal), "repo", owner+"/"+repo, "error", err, principalNameAttr(ctx))
+				return revealError, ghdata.DenyVerdict{}, false
+			}
+		}
 		return revealAllowed, ghdata.DenyVerdict{}, false
 
 	case resp.StatusCode == http.StatusNotFound,
@@ -157,6 +174,9 @@ func (h *handlers) probeRepoAccess(r *http.Request, principal, owner, repo, kind
 		v := ghdata.DenyVerdict{Status: resp.StatusCode, Message: upstreamErrorMessage(body)}
 		if principal != "" {
 			key := verdictKey(r, principal, v.Message)
+			if tk := tokenGrantKey(r, principal); tk != "" {
+				key = tk // another token of this user may read the repo
+			}
 			if err := h.store.RecordDenyVerdict(ctx, key, kind, resourceKey, owner, repo, v.Status, v.Message, now); err != nil {
 				slog.Warn("reveal probe: record deny failed", "principal", actor.Short(principal), "repo", owner+"/"+repo, "error", err, principalNameAttr(ctx))
 			}
@@ -194,33 +214,18 @@ func (h *handlers) serveDenyVerdict(w http.ResponseWriter, r *http.Request, v gh
 	writeRebuilt(w, v.Status, body, cached)
 }
 
-// tokenReadsRepo reports whether the caller's own token can read the repo. A
-// grant proves that the USER can, through any of their tokens. A probe that
-// fails or is refused answers false.
-func (h *handlers) tokenReadsRepo(r *http.Request, owner, repo string) bool {
-	ctx := r.Context()
-	if repoRow, err := h.store.GetRepoInsensitive(ctx, owner, repo); err == nil && repoRow.Visibility == ghdata.VisibilityPublic {
-		return true
+// tokenGrantKey is the grant key of the caller's own token, for a principal
+// that several tokens share. A user's tokens differ in which private repos
+// they read, so each token earns its own proof by a probe.
+func tokenGrantKey(r *http.Request, principal string) string {
+	if !strings.HasPrefix(principal, "user:") {
+		return ""
 	}
-	req, err := http.NewRequestWithContext(withUpstreamDisposition(ctx, dispProbe),
-		http.MethodGet, h.gh.BaseURL()+"/repos/"+owner+"/"+repo, nil)
-	if err != nil {
-		return false
+	tok := bearerToken(r)
+	if tok == "" {
+		return ""
 	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	if auth := r.Header.Get("Authorization"); auth != "" {
-		req.Header.Set("Authorization", auth)
-	}
-	resp, err := h.upstream.Do(req)
-	if err != nil {
-		slog.Warn("token repo probe failed", "repo", owner+"/"+repo, "error", err)
-		return false
-	}
-	defer resp.Body.Close()
-	who := callerLabel(r)
-	h.meter.Observe(who.Key, who.Name, resp)
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxAbsorbBodyBytes))
-	return resp.StatusCode == http.StatusOK
+	return ghclient.Fingerprint(tok)
 }
 
 // revealFailed reports a reveal-layer transient failure (probe/store error):
