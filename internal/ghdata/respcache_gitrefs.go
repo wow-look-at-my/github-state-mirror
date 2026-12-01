@@ -2,12 +2,15 @@
 
 package ghdata
 
+import _ "embed"
+
 import (
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -79,13 +82,17 @@ func (s *Store) GetCachedGitRefChecked(ctx context.Context, owner, repo, ref str
 	if err != nil || !ok {
 		return c, ok, "", err
 	}
-	// Only a real ref answer names a tip; a ref creation arrives as a push and drops the verdict instead.
-	if c.Status != http.StatusOK {
-		return c, true, "", nil
-	}
 	branch := branchNameFromRefPath(ref)
 	if branch == "" {
 		return c, true, "", nil
+	}
+	// An absent-ref verdict names no tip. An open PR whose head is this branch contradicts it.
+	if c.Status != http.StatusOK {
+		why, err := s.openPRHeadOnBranch(ctx, owner, repo, branch)
+		if err != nil || why == c.ReconciledAgainst {
+			return c, true, "", err
+		}
+		return c, true, why, nil
 	}
 	var doc storedGitRefDoc
 	if err := json.Unmarshal([]byte(c.Doc), &doc); err != nil {
@@ -111,6 +118,27 @@ func (s *Store) GetCachedGitRefChecked(ctx context.Context, owner, repo, ref str
 		return c, true, "", nil
 	}
 	return c, true, sha, nil
+}
+
+// openPRHeadOnBranch names the absorbed OPEN pull request whose head is this
+// branch of this repo, or "" when there is none. GitHub closes a pull request
+// when its head branch is deleted, so the row is evidence that the branch
+// exists. The answer carries the row's touched_at, so one view of the pull
+// request buys one refetch.
+func (s *Store) openPRHeadOnBranch(ctx context.Context, owner, repo, branch string) (string, error) {
+	ownerKey, repoKey := NormalizeRepoKey(owner), NormalizeRepoKey(repo)
+	var number int64
+	var touchedAt string
+	err := s.dbx(ctx).QueryRowContext(ctx,
+		openPRHeadOnBranchSql,
+		ownerKey, repoKey, branch, ownerKey+"/"+repoKey).Scan(&number, &touchedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return "pr-head:" + strconv.FormatInt(number, 10) + "@" + touchedAt, nil
 }
 
 // branchNameFromRefPath reduces a ref path to the branch name PR rows key; anything not a branch (a tag, a partial ref) yields "".
@@ -278,3 +306,6 @@ func (s *Store) InvalidateGitRefCache(ctx context.Context, owner, repo string) e
 		Owner: NormalizeRepoKey(owner), Repo: NormalizeRepoKey(repo),
 	})
 }
+
+//go:embed open-pr-head-on-branch.sql
+var openPRHeadOnBranchSql string

@@ -49,6 +49,12 @@ func (h *handlers) refreshGrantOn2xx(r *http.Request, owner, repo string, status
 	if err := h.store.RecordGrant(r.Context(), principal, owner, repo, ghdata.GrantSourceProbe, time.Now()); err != nil {
 		slog.Warn("refresh grant failed", "principal", actor.Short(principal), "repo", owner+"/"+repo, "error", err, principalNameAttr(r.Context()))
 	}
+	// The fetch used the caller's own token, so it is that token's proof too.
+	if tk := tokenGrantKey(r, principal); tk != "" {
+		if err := h.store.RecordGrant(r.Context(), tk, owner, repo, ghdata.GrantSourceProbe, time.Now()); err != nil {
+			slog.Warn("refresh token grant failed", "principal", actor.Short(principal), "repo", owner+"/"+repo, "error", err, principalNameAttr(r.Context()))
+		}
+	}
 }
 
 // acceptsDefaultJSON reports whether the request asks for GitHub's default
