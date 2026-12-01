@@ -197,6 +197,35 @@ func (h *handlers) serveDenyVerdict(w http.ResponseWriter, r *http.Request, v gh
 	writeRebuilt(w, v.Status, body, cached)
 }
 
+// tokenReadsRepo reports whether the caller's own token can read the repo. A
+// grant proves that the USER can, through any of their tokens. A probe that
+// fails or is refused answers false.
+func (h *handlers) tokenReadsRepo(r *http.Request, owner, repo string) bool {
+	ctx := r.Context()
+	if repoRow, err := h.store.GetRepoInsensitive(ctx, owner, repo); err == nil && repoRow.Visibility == ghdata.VisibilityPublic {
+		return true
+	}
+	req, err := http.NewRequestWithContext(withUpstreamDisposition(ctx, dispProbe),
+		http.MethodGet, h.gh.BaseURL()+"/repos/"+owner+"/"+repo, nil)
+	if err != nil {
+		return false
+	}
+	req.Header.Set("Accept", "application/vnd.github+json")
+	if auth := r.Header.Get("Authorization"); auth != "" {
+		req.Header.Set("Authorization", auth)
+	}
+	resp, err := h.upstream.Do(req)
+	if err != nil {
+		slog.Warn("token repo probe failed", "repo", owner+"/"+repo, "error", err)
+		return false
+	}
+	defer resp.Body.Close()
+	who := callerLabel(r)
+	h.meter.Observe(who.Key, who.Name, resp)
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxAbsorbBodyBytes))
+	return resp.StatusCode == http.StatusOK
+}
+
 // revealFailed reports a reveal-layer transient failure (probe/store error):
 // the mirror cannot decide access right now, so the request fails without
 // caching anything. mirrors the cached routes' upstream-error handling.

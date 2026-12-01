@@ -80,6 +80,11 @@ func (h *handlers) cachedGitRef(w http.ResponseWriter, r *http.Request) {
 
 	status := http.StatusOK
 	doc, absorbed := absorbGitRef(resp.StatusCode, body)
+	if !absorbed && !overflow && resp.StatusCode == http.StatusNotFound && !h.tokenReadsRepo(r, owner, repo) {
+		// A grant belongs to the user.
+		h.replayUnstored(w, r, resp, body)
+		return
+	}
 	if !absorbed && !overflow && resp.StatusCode == http.StatusNotFound {
 		// The absent-ref verdict: a ref-creating push flushes this row; the TTL backstops a missed delivery.
 		if doc404, mErr := marshalTrimmed(notFoundJSON{Message: upstreamErrorMessage(body), Status: "404"}); mErr == nil {
