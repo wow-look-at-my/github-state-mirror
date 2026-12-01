@@ -43,7 +43,6 @@ const (
 	denyKindSingleCheckRun    = "check_run"           // GET /repos/{owner}/{repo}/check-runs/{check_run_id}
 	denyKindMatchingRefs      = "matching_refs"       // GET /repos/{owner}/{repo}/git/matching-refs/heads/*
 	denyKindReadme            = "readme"              // GET /repos/{owner}/{repo}/readme[/{dir}]
-	denyKindWorkflows         = "workflows"           // GET /repos/{owner}/{repo}/actions/workflows[/{id}]
 	denyKindWorkflowRun       = "workflow_run"        // GET /repos/{owner}/{repo}/actions/runs/{run_id}
 	denyKindRunLogs           = "run_logs"            // GET /repos/{owner}/{repo}/actions/runs/{run_id}/logs
 	denyKindJobLogs           = "job_logs"            // GET /repos/{owner}/{repo}/actions/jobs/{job_id}/logs

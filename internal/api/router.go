@@ -187,10 +187,6 @@ func NewRouter(
 		// Cached single run, rebuilt from workflow_runs truth; see docs/cache/rest-routes.md.
 		r.Get("/repos/{owner}/{repo}/actions/runs/{run_id}", h.cachedWorkflowRun)
 
-		// Cached Actions WORKFLOW definitions, listing and single; see docs/cache/rest-routes.md.
-		r.Get("/repos/{owner}/{repo}/actions/workflows", h.cachedWorkflowsList)
-		r.Get("/repos/{owner}/{repo}/actions/workflows/{id}", h.cachedWorkflow)
-
 		// Cached owner repo listings, keyed by the bearer's fingerprint; see docs/cache/rest-routes.md.
 		r.Get("/orgs/{org}/repos", h.cachedOwnerRepos(ghdata.OwnerReposScopeOrg, "org"))
 		r.Get("/users/{username}/repos", h.cachedOwnerRepos(ghdata.OwnerReposScopeUser, "username"))
