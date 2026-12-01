@@ -5,6 +5,7 @@ import _ "embed"
 import (
 	"context"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -230,6 +231,38 @@ func TestCachedGitRef_AbsentVerdictCachedThenClearedByCreate(t *testing.T) {
 	w3 := do(t, router, authedReq("GET", target, nil))
 	require.Equal(t, http.StatusOK, w3.Code, "the verdict must not outlive the ref's creation")
 	assert.Equal(t, "miss", w3.Header().Get(cacheHeader))
+}
+
+// A user holds tokens, and only one can read the private repo.
+func TestCachedGitRef_TokenThatCannotReadTheRepoStoresNoVerdict(t *testing.T) {
+	router, _, _, u := respCacheStack(t)
+	const blindToken = "blind-token-of-the-same-user"
+	u.extra = func(w http.ResponseWriter, r *http.Request) bool {
+		if r.Header.Get("Authorization") != "Bearer "+blindToken {
+			return false
+		}
+		if r.URL.Path == "/user" {
+			writeGitHubJSON(w, map[string]any{"login": testUserLogin, "id": testUserID})
+			return true
+		}
+		w.WriteHeader(http.StatusNotFound)
+		writeGitHubJSON(w, map[string]any{"message": "Not Found"})
+		return true
+	}
+	target := "/repos/org1/repo1/git/ref/heads/main"
+
+	// The token that reads the repo earns the user's grant.
+	seeing := do(t, router, authedReq("GET", "/repos/org1/repo1/git/ref/heads/other", nil))
+	require.Equal(t, http.StatusOK, seeing.Code)
+
+	blind := httptest.NewRequest("GET", target, nil)
+	blind.Header.Set("Authorization", "Bearer "+blindToken)
+	w1 := do(t, router, blind)
+	require.Equal(t, http.StatusNotFound, w1.Code)
+
+	w2 := do(t, router, authedReq("GET", target, nil))
+	require.Equal(t, http.StatusOK, w2.Code, "the blind token's 404 must not answer for the ref")
+	assert.Equal(t, "miss", w2.Header().Get(cacheHeader))
 }
 
 // Shape guards: a partial ref, any query parameter, and a non-default Accept all pass through.
