@@ -67,8 +67,8 @@ func (h *handlers) cachedGitRef(w http.ResponseWriter, r *http.Request) {
 		return
 	} else if ok {
 		contradiction = why
-		slog.Info("git ref cache contradicted by an absorbed PR base -- refetching rather than serving it",
-			"owner", owner, "repo", repo, "ref", ref, "stored", c.Doc, "pr_base", why)
+		slog.Info("git ref cache contradicted by an absorbed PR -- refetching rather than serving it",
+			"owner", owner, "repo", repo, "ref", ref, "stored", c.Doc, "evidence", why)
 	}
 
 	resp, body, overflow, err := h.fetchUpstream(r, nil)
@@ -80,11 +80,6 @@ func (h *handlers) cachedGitRef(w http.ResponseWriter, r *http.Request) {
 
 	status := http.StatusOK
 	doc, absorbed := absorbGitRef(resp.StatusCode, body)
-	if !absorbed && !overflow && resp.StatusCode == http.StatusNotFound && !h.tokenReadsRepo(r, owner, repo) {
-		// A grant belongs to the user.
-		h.replayUnstored(w, r, resp, body)
-		return
-	}
 	if !absorbed && !overflow && resp.StatusCode == http.StatusNotFound {
 		// The absent-ref verdict: a ref-creating push flushes this row; the TTL backstops a missed delivery.
 		if doc404, mErr := marshalTrimmed(notFoundJSON{Message: upstreamErrorMessage(body), Status: "404"}); mErr == nil {

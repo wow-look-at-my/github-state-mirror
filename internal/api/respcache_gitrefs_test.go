@@ -263,6 +263,62 @@ func TestCachedGitRef_TokenThatCannotReadTheRepoStoresNoVerdict(t *testing.T) {
 	w2 := do(t, router, authedReq("GET", target, nil))
 	require.Equal(t, http.StatusOK, w2.Code, "the blind token's 404 must not answer for the ref")
 	assert.Equal(t, "miss", w2.Header().Get(cacheHeader))
+
+	// The row the seeing token stored is private data. The blind token never reads it.
+	blindAgain := httptest.NewRequest("GET", target, nil)
+	blindAgain.Header.Set("Authorization", "Bearer "+blindToken)
+	w3 := do(t, router, blindAgain)
+	require.Equal(t, http.StatusNotFound, w3.Code, "a grant the user earned through another token must not reveal the repo")
+	assert.NotContains(t, w3.Body.String(), shaTip)
+}
+
+// A stored absent-ref verdict loses to an open pull request whose head is that
+// branch: the mirror asks GitHub again instead of replaying "Not Found".
+func TestCachedGitRef_AbsentVerdictContradictedByAnOpenPRHead(t *testing.T) {
+	router, _, _, u := respCacheStack(t)
+	u.gitRef = func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+		writeGitHubJSON(w, map[string]any{"message": "Not Found"})
+	}
+	target := "/repos/org1/repo1/git/ref/heads/feature"
+	require.Equal(t, http.StatusNotFound, do(t, router, authedReq("GET", target, nil)).Code)
+	stored := do(t, router, authedReq("GET", target, nil))
+	require.Equal(t, "hit", stored.Header().Get(cacheHeader), "the verdict is stored")
+
+	// A view of the open pull request arrives. Its payload names the head branch and no ref event.
+	postWebhookJSON(t, router, "pull_request", map[string]any{
+		"action": "edited", "number": 7, "repository": fixtureRepo(),
+		"pull_request": map[string]any{
+			"number": 7, "node_id": "PR_kwAE", "state": "open", "title": "t", "html_url": "u",
+			"base": map[string]any{"ref": "main", "sha": shaTip, "repo": map[string]any{"name": "repo1", "owner": map[string]any{"login": "org1"}}},
+			"head": map[string]any{"ref": "feature", "sha": shaMid, "repo": map[string]any{"full_name": "org1/repo1"}},
+		},
+	})
+	u.gitRef = defaultGitRefUpstream
+
+	w := do(t, router, authedReq("GET", target, nil))
+	require.Equal(t, http.StatusOK, w.Code, "an open pull request on the branch contradicts the verdict")
+	assert.Equal(t, "miss", w.Header().Get(cacheHeader))
+	assert.Equal(t, "hit", do(t, router, authedReq("GET", target, nil)).Header().Get(cacheHeader))
+}
+
+// GitHub still answers "Not Found" after the refetch. The same view of the
+// pull request then buys no second refetch.
+func TestCachedGitRef_OnePRViewBuysOneRefetchOfAnAbsentVerdict(t *testing.T) {
+	router, _, _, u := respCacheStack(t)
+	u.gitRef = func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+		writeGitHubJSON(w, map[string]any{"message": "Not Found"})
+	}
+	target := "/repos/org1/repo1/git/ref/heads/feature"
+	openPRWithBase(t, router, 7, "main", shaTip, shaMid)
+	do(t, router, authedReq("GET", target, nil))
+	do(t, router, authedReq("GET", target, nil))
+	before := atomic.LoadInt32(&u.gitRefHits)
+
+	w := do(t, router, authedReq("GET", target, nil))
+	assert.Equal(t, "hit", w.Header().Get(cacheHeader))
+	assert.Equal(t, before, atomic.LoadInt32(&u.gitRefHits), "settled evidence must not refetch on every read")
 }
 
 // Shape guards: a partial ref, any query parameter, and a non-default Accept all pass through.
