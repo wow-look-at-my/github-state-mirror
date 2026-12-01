@@ -132,6 +132,58 @@
 	</route>
 
 	<!--
+		The Actions workflow definitions, the listing and one workflow. A
+		definition is not a run. Only a push edits .github/workflows.
+	-->
+	<resource name="workflows_list" store="document" ttl="6h">
+		<key name="owner" fold="true"/>
+		<key name="repo" fold="true"/>
+		<key name="per_page"/>
+		<key name="page"/>
+		<drop key="url"/>
+		<drop key="*_url"/>
+		<keep name="html_url" reason="a consumer has no other link from a workflow back to GitHub, as on the workflow runs"/>
+		<reveal>
+			<probe method="GET" path="/repos/{{ .key.owner }}/{{ .key.repo }}"/>
+			<grant ttl="24h"/>
+			<deny ttl="5m"/>
+		</reveal>
+	</resource>
+
+	<!--
+		The id is the spelling the caller used: a numeric id or a file name.
+		Only the listing maps one spelling to the other, so each spelling is
+		its own row.
+	-->
+	<resource name="workflow" store="document" ttl="6h">
+		<key name="owner" fold="true"/>
+		<key name="repo" fold="true"/>
+		<key name="id"/>
+		<drop key="url"/>
+		<drop key="*_url"/>
+		<keep name="html_url" reason="a consumer has no other link from a workflow back to GitHub, as on the workflow runs"/>
+		<reveal>
+			<probe method="GET" path="/repos/{{ .key.owner }}/{{ .key.repo }}"/>
+			<grant ttl="24h"/>
+			<deny ttl="5m"/>
+		</reveal>
+	</resource>
+
+	<!-- Pages past 10 are passed through. A 404 is relayed and not stored. -->
+	<route method="GET" path="/repos/{owner}/{repo}/actions/workflows" resource="workflows_list">
+		<param name="per_page" type="int" default="30" min="1" max="100" key="true"/>
+		<param name="page" type="int" default="1" min="1" max="10" key="true"/>
+	</route>
+
+	<!--
+		An id of 1 to 255 bytes with no control character, as on the branch
+		rules. A deleted workflow is relayed and not stored.
+	-->
+	<route method="GET" path="/repos/{owner}/{repo}/actions/workflows/{id}" resource="workflow">
+		<match param="id" pattern="^(?:[^%]|%(?:[2-689A-Fa-f][0-9A-Fa-f]|7[0-9A-Ea-e])){1,255}$"/>
+	</route>
+
+	<!--
 		The host posts every delivery it applies to this path. The router
 		never sends a request here.
 	-->
@@ -214,6 +266,40 @@
 			<key field="owner">repository.owner.login</key>
 			<key field="repo">repository.name</key>
 			<invalidate reason="the payload states the repository, never the rules of its branches"/>
+		</event>
+
+		<!--
+			Any push can edit .github/workflows, on any branch. The payload
+			names changed files, and only the listing maps a file to a workflow
+			id, so the repository is the finest grain.
+		-->
+		<event type="push" resource="workflows_list" clock="repository.pushed_at">
+			<subject>workflows:<value name="payload.repository.full_name"/></subject>
+			<key field="owner">repository.owner.login</key>
+			<key field="repo">repository.name</key>
+			<invalidate reason="the payload names changed files, and a file maps to a workflow id only through this very answer"/>
+		</event>
+
+		<event type="push" resource="workflow" clock="repository.pushed_at">
+			<subject>workflow:<value name="payload.repository.full_name"/></subject>
+			<key field="owner">repository.owner.login</key>
+			<key field="repo">repository.name</key>
+			<invalidate reason="the payload names changed files, and a file maps to a workflow id only through the listing"/>
+		</event>
+
+		<!-- A rename, a transfer or a delete makes every answer under the old name wrong. -->
+		<event type="repository" resource="workflows_list" clock="repository.updated_at">
+			<subject>workflows-repo:<value name="payload.repository.full_name"/></subject>
+			<key field="owner">repository.owner.login</key>
+			<key field="repo">repository.name</key>
+			<invalidate reason="the payload states the repository, never its workflows"/>
+		</event>
+
+		<event type="repository" resource="workflow" clock="repository.updated_at">
+			<subject>workflow-repo:<value name="payload.repository.full_name"/></subject>
+			<key field="owner">repository.owner.login</key>
+			<key field="repo">repository.name</key>
+			<invalidate reason="the payload states the repository, never its workflows"/>
 		</event>
 	</events>
 </mirror>
