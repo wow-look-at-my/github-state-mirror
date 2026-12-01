@@ -24,7 +24,7 @@ func defaultCodeQualityUpstream(w http.ResponseWriter, _ *http.Request) {
 
 const codeQualityTarget = "/repos/org1/repo1/code-quality/setup"
 
-func TestCachedCodeQualitySetup_MissAbsorbHit(t *testing.T) {
+func TestEngineCodeQualitySetup_MissAbsorbHit(t *testing.T) {
 	router, _, _, u := respCacheStack(t)
 
 	w1 := do(t, router, authedReq("GET", codeQualityTarget, nil))
@@ -43,7 +43,7 @@ func TestCachedCodeQualitySetup_MissAbsorbHit(t *testing.T) {
 
 // The not-configured answer is a real, cacheable verdict — it is exactly what
 // a fleet enrolment sweep is asking for.
-func TestCachedCodeQualitySetup_NotConfiguredIsCacheable(t *testing.T) {
+func TestEngineCodeQualitySetup_NotConfiguredIsCacheable(t *testing.T) {
 	router, _, _, u := respCacheStack(t)
 	u.codeQuality = func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -62,7 +62,7 @@ func TestCachedCodeQualitySetup_NotConfiguredIsCacheable(t *testing.T) {
 // A write is the ONLY change signal the mirror can see, so proxying must drop
 // the row. Otherwise a caller reads its own stale config for the TTL. Every
 // write spelling counts: a method that only proxies is a silent staleness hole.
-func TestCachedCodeQualitySetup_ProxiedWriteFlushes(t *testing.T) {
+func TestEngineCodeQualitySetup_ProxiedWriteFlushes(t *testing.T) {
 	for _, method := range []string{"PATCH", "PUT", "DELETE"} {
 		t.Run(method, func(t *testing.T) {
 			router, _, _, u := respCacheStack(t)
@@ -83,7 +83,7 @@ func TestCachedCodeQualitySetup_ProxiedWriteFlushes(t *testing.T) {
 }
 
 // A repository event (rename/visibility/delete) flushes it repo-wide.
-func TestCachedCodeQualitySetup_RepositoryEventFlushes(t *testing.T) {
+func TestEngineCodeQualitySetup_RepositoryEventFlushes(t *testing.T) {
 	router, _, _, _ := respCacheStack(t)
 
 	do(t, router, authedReq("GET", codeQualityTarget, nil))
@@ -96,7 +96,7 @@ func TestCachedCodeQualitySetup_RepositoryEventFlushes(t *testing.T) {
 
 // A ("not available for this caller") is relayed and never stored: nothing
 // observable would tell us when the feature becomes available.
-func TestCachedCodeQualitySetup_NonOKRelayedUnstored(t *testing.T) {
+func TestEngineCodeQualitySetup_NonOKRelayedUnstored(t *testing.T) {
 	router, _, _, u := respCacheStack(t)
 	u.codeQuality = func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusForbidden)
@@ -111,7 +111,7 @@ func TestCachedCodeQualitySetup_NonOKRelayedUnstored(t *testing.T) {
 	}
 }
 
-func TestCachedCodeQualitySetup_ShapeGuardsPassThrough(t *testing.T) {
+func TestEngineCodeQualitySetup_ShapeGuardsPassThrough(t *testing.T) {
 	router, _, _, _ := respCacheStack(t)
 
 	w := do(t, router, authedReq("GET", codeQualityTarget+"?x=1", nil))

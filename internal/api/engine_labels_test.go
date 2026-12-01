@@ -35,7 +35,7 @@ func labelEvent(action, name string) map[string]any {
 	}
 }
 
-func TestCachedLabel_MissAbsorbHit(t *testing.T) {
+func TestEngineLabel_MissAbsorbHit(t *testing.T) {
 	router, _, _, u := respCacheStack(t)
 
 	w1 := do(t, router, authedReq("GET", labelTarget, nil))
@@ -53,7 +53,7 @@ func TestCachedLabel_MissAbsorbHit(t *testing.T) {
 
 // A null description keeps its key: a consumer branches on null vs a string,
 // and dropping the field would make the indistinguishable.
-func TestCachedLabel_NullDescriptionKeepsItsKey(t *testing.T) {
+func TestEngineLabel_NullDescriptionKeepsItsKey(t *testing.T) {
 	router, _, _, u := respCacheStack(t)
 	u.label = func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -72,7 +72,7 @@ func TestCachedLabel_NullDescriptionKeepsItsKey(t *testing.T) {
 // edit can RENAME (names in delivery). Each requested spelling of a name is
 // its own row. The flush is unconditional and repo-wide rather than trying
 // to match the name the payload happens to carry.
-func TestCachedLabel_EveryLabelEventFlushes(t *testing.T) {
+func TestEngineLabel_EveryLabelEventFlushes(t *testing.T) {
 	for _, action := range []string{"created", "edited", "deleted"} {
 		t.Run(action, func(t *testing.T) {
 			router, _, _, u := respCacheStack(t)
@@ -92,7 +92,7 @@ func TestCachedLabel_EveryLabelEventFlushes(t *testing.T) {
 
 // A repository event (rename/delete/visibility) flushes repo-wide like every
 // other cached route.
-func TestCachedLabel_RepositoryEventFlushes(t *testing.T) {
+func TestEngineLabel_RepositoryEventFlushes(t *testing.T) {
 	router, _, _, u := respCacheStack(t)
 
 	require.Equal(t, "miss", do(t, router, authedReq("GET", labelTarget, nil)).Header().Get(cacheHeader))
@@ -104,7 +104,7 @@ func TestCachedLabel_RepositoryEventFlushes(t *testing.T) {
 
 // A write through the mirror flushes BEFORE forwarding. A caller can never
 // read back its own stale label in the seconds before the delivery lands.
-func TestCachedLabel_WriteFlushesBeforeForwarding(t *testing.T) {
+func TestEngineLabel_WriteFlushesBeforeForwarding(t *testing.T) {
 	for _, method := range []string{"PATCH", "DELETE"} {
 		t.Run(method, func(t *testing.T) {
 			router, _, _, _ := respCacheStack(t)
@@ -124,7 +124,7 @@ func TestCachedLabel_WriteFlushesBeforeForwarding(t *testing.T) {
 
 // Shape guards: anything the route does not model forwards with a counted
 // reason instead of vanishing.
-func TestCachedLabel_ShapeGuardsPassThrough(t *testing.T) {
+func TestEngineLabel_ShapeGuardsPassThrough(t *testing.T) {
 	router, _, _, u := respCacheStack(t)
 
 	// A query parameter (the endpoint takes none).
@@ -148,7 +148,7 @@ func TestCachedLabel_ShapeGuardsPassThrough(t *testing.T) {
 
 // The absent answer is deliberately NOT a cached verdict — see the header note
 // in respcache_labels.go. It must reach GitHub every time.
-func TestCachedLabel_AbsentIsNeverStored(t *testing.T) {
+func TestEngineLabel_AbsentIsNeverStored(t *testing.T) {
 	router, _, _, u := respCacheStack(t)
 	u.label = func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -166,7 +166,7 @@ func TestCachedLabel_AbsentIsNeverStored(t *testing.T) {
 
 // Rows key the VERBATIM requested name, so label's row can never answer
 // for a different name.
-func TestCachedLabel_NamesAreDistinctRows(t *testing.T) {
+func TestEngineLabel_NamesAreDistinctRows(t *testing.T) {
 	router, _, _, u := respCacheStack(t)
 
 	first := do(t, router, authedReq("GET", labelTarget, nil))

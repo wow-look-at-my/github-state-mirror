@@ -31,7 +31,7 @@ func absentReadmeUpstream(w http.ResponseWriter, _ *http.Request) {
 	_, _ = w.Write([]byte(`{"message":"Not Found","documentation_url":"https://docs.github.com/rest","status":"404"}`))
 }
 
-func TestCachedReadme_MissAbsorbHit(t *testing.T) {
+func TestEngineReadme_MissAbsorbHit(t *testing.T) {
 	router, _, _, u := respCacheStack(t)
 
 	w1 := do(t, router, authedReq("GET", readmeTarget, nil))
@@ -54,7 +54,7 @@ func TestCachedReadme_MissAbsorbHit(t *testing.T) {
 // The absent verdict is an answer about the repo, and a fleet polling every
 // repo's README spends a large minority of its calls on repos. That repos
 // have none.
-func TestCachedReadme_AbsentIsStored(t *testing.T) {
+func TestEngineReadme_AbsentIsStored(t *testing.T) {
 	router, _, _, u := respCacheStack(t)
 	u.readme = absentReadmeUpstream
 
@@ -73,7 +73,7 @@ func TestCachedReadme_AbsentIsStored(t *testing.T) {
 
 // The path names a DIRECTORY, so the response's own path is what the rebuild
 // reports. The row is keyed by the subtree the caller asked under.
-func TestCachedReadme_SubtreeIsItsOwnRow(t *testing.T) {
+func TestEngineReadme_SubtreeIsItsOwnRow(t *testing.T) {
 	router, _, _, u := respCacheStack(t)
 	u.readme = func(w http.ResponseWriter, r *http.Request) {
 		path := "README.md"
@@ -98,7 +98,7 @@ func TestCachedReadme_SubtreeIsItsOwnRow(t *testing.T) {
 }
 
 // Rows key the VERBATIM requested ref, as contents rows do.
-func TestCachedReadme_RefsAreDistinctRows(t *testing.T) {
+func TestEngineReadme_RefsAreDistinctRows(t *testing.T) {
 	router, _, _, u := respCacheStack(t)
 
 	require.Equal(t, "miss", do(t, router, authedReq("GET", readmeTarget, nil)).Header().Get(cacheHeader))
@@ -111,7 +111,7 @@ func TestCachedReadme_RefsAreDistinctRows(t *testing.T) {
 
 // A push to the default branch flushes the empty-ref rows, since '' means "the
 // default branch" to this route exactly as it does to contents.
-func TestCachedReadme_PushToDefaultBranchFlushes(t *testing.T) {
+func TestEngineReadme_PushToDefaultBranchFlushes(t *testing.T) {
 	router, _, _, u := respCacheStack(t)
 
 	require.Equal(t, "miss", do(t, router, authedReq("GET", readmeTarget, nil)).Header().Get(cacheHeader))
@@ -128,7 +128,7 @@ func TestCachedReadme_PushToDefaultBranchFlushes(t *testing.T) {
 }
 
 // A push to another branch leaves the default branch's answer alone.
-func TestCachedReadme_PushToOtherBranchKeepsTheDefaultRow(t *testing.T) {
+func TestEngineReadme_PushToOtherBranchKeepsTheDefaultRow(t *testing.T) {
 	router, _, _, u := respCacheStack(t)
 
 	require.Equal(t, "miss", do(t, router, authedReq("GET", readmeTarget, nil)).Header().Get(cacheHeader))
@@ -145,7 +145,7 @@ func TestCachedReadme_PushToOtherBranchKeepsTheDefaultRow(t *testing.T) {
 
 // Shape guards: anything the route does not model forwards with a counted
 // reason instead of vanishing.
-func TestCachedReadme_ShapeGuardsPassThrough(t *testing.T) {
+func TestEngineReadme_ShapeGuardsPassThrough(t *testing.T) {
 	router, _, _, u := respCacheStack(t)
 
 	// An unmodeled query parameter (the endpoint takes ref and nothing else).
@@ -165,7 +165,7 @@ func TestCachedReadme_ShapeGuardsPassThrough(t *testing.T) {
 
 // An unmodeled shape relays verbatim and stores nothing, so the next read still
 // reaches GitHub rather than replaying a hole.
-func TestCachedReadme_UnmodeledShapeIsNeverStored(t *testing.T) {
+func TestEngineReadme_UnmodeledShapeIsNeverStored(t *testing.T) {
 	router, _, _, u := respCacheStack(t)
 	u.readme = func(w http.ResponseWriter, _ *http.Request) {
 		// The oversized form: GitHub reports the size and withholds the content.
