@@ -158,10 +158,6 @@ func NewRouter(
 		// Repo contents, then immutable git commits; see docs/cache/rest-routes.md.
 		r.Get("/repos/{owner}/{repo}/contents/*", h.cachedContents)
 
-		// Cached README read; the subtree spelling shares the handler and row space.
-		r.Get("/repos/{owner}/{repo}/readme", h.cachedReadme)
-		r.Get("/repos/{owner}/{repo}/readme/*", h.cachedReadme)
-
 		r.Get("/repos/{owner}/{repo}/git/commits/{sha}", h.cachedGitCommit)
 
 		// Cached ref-prefix search; see docs/cache/rest-routes.md.
@@ -203,18 +199,6 @@ func NewRouter(
 		r.Get("/repos/{owner}/{repo}/check-runs/{check_run_id}", h.cachedCheckRun)
 		// Cached check-run annotations, flushed by the run's own deliveries; see docs/cache/rest-routes.md.
 		r.Get("/repos/{owner}/{repo}/check-runs/{check_run_id}/annotations", h.cachedCheckRunAnnotations)
-
-		// Cached Code Quality setup; the PATCH flushes before proxying; see docs/cache/rest-routes.md.
-		r.Get("/repos/{owner}/{repo}/code-quality/setup", h.cachedCodeQualitySetup)
-		// Every write spelling flushes; a proxy-only method leaves a stale GET.
-		r.Patch("/repos/{owner}/{repo}/code-quality/setup", h.patchCodeQualitySetup)
-		r.Put("/repos/{owner}/{repo}/code-quality/setup", h.patchCodeQualitySetup)
-		r.Delete("/repos/{owner}/{repo}/code-quality/setup", h.patchCodeQualitySetup)
-
-		// Cached single-label read; the PATCH/DELETE flush before proxying; see docs/cache/rest-routes.md.
-		r.Get("/repos/{owner}/{repo}/labels/{name}", h.cachedLabel)
-		r.Patch("/repos/{owner}/{repo}/labels/{name}", h.writeLabel)
-		r.Delete("/repos/{owner}/{repo}/labels/{name}", h.writeLabel)
 
 		// Cached bare-repo read, rebuilt from the repos truth row; see docs/cache/rest-routes.md.
 		r.Get("/repos/{owner}/{repo}", h.cachedRepo)

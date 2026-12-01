@@ -12,8 +12,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Single-label route tests. The default body is GitHub's documented `label`
-// schema with its url field present, so the rebuild has something to drop.
+// The single label, served by the embedded engine. The default body is GitHub's documented `label`
+// schema with its url field present, so the drop rule has something to drop.
 
 func defaultLabelUpstream(w http.ResponseWriter, r *http.Request) {
 	name := r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]
@@ -31,7 +31,7 @@ func labelEvent(action, name string) map[string]any {
 	return map[string]any{
 		"action":     action,
 		"label":      map[string]any{"name": name, "color": "f29513"},
-		"repository": fixtureRepo(),
+		"repository": tagsRepo(1),
 	}
 }
 
@@ -96,48 +96,53 @@ func TestEngineLabel_RepositoryEventFlushes(t *testing.T) {
 	router, _, _, u := respCacheStack(t)
 
 	require.Equal(t, "miss", do(t, router, authedReq("GET", labelTarget, nil)).Header().Get(cacheHeader))
-	postWebhook(t, router, "repository", `{"action":"privatized","repository":{"name":"repo1","owner":{"login":"org1"},"private":true,"visibility":"private","default_branch":"main","full_name":"org1/repo1"}}`)
+	postWebhookJSON(t, router, "repository", map[string]any{"action": "privatized", "repository": tagsRepo(2)})
 
 	assert.Equal(t, "miss", do(t, router, authedReq("GET", labelTarget, nil)).Header().Get(cacheHeader))
 	assert.Equal(t, int32(2), atomic.LoadInt32(&u.labelHits))
 }
 
-// A write through the mirror flushes BEFORE forwarding. A caller can never
-// read back its own stale label in the seconds before the delivery lands.
-func TestEngineLabel_WriteFlushesBeforeForwarding(t *testing.T) {
+// A write through the mirror drops the repo's labels once GitHub accepts it.
+// A caller never reads back its own stale label before the delivery lands.
+// Every case of a name is a row, so the drop covers the whole repo.
+func TestEngineLabel_WriteDropsTheRepositorysLabels(t *testing.T) {
 	for _, method := range []string{"PATCH", "DELETE"} {
 		t.Run(method, func(t *testing.T) {
 			router, _, _, _ := respCacheStack(t)
 
-			require.Equal(t, "miss", do(t, router, authedReq("GET", labelTarget, nil)).Header().Get(cacheHeader))
-			require.Equal(t, "hit", do(t, router, authedReq("GET", labelTarget, nil)).Header().Get(cacheHeader))
+			for _, target := range []string{labelTarget, "/repos/org1/repo1/labels/Auto-PR-Merge"} {
+				require.Equal(t, "miss", do(t, router, authedReq("GET", target, nil)).Header().Get(cacheHeader))
+				require.Equal(t, "hit", do(t, router, authedReq("GET", target, nil)).Header().Get(cacheHeader))
+			}
 
 			wr := do(t, router, authedReq(method, labelTarget, strings.NewReader(`{"color":"000000"}`)))
 			require.Less(t, wr.Code, 300)
-			assert.Empty(t, wr.Header().Get(cacheHeader), "a write is forwarded, never rebuilt")
+			assert.Equal(t, "purge", wr.Header().Get(cacheHeader), "a write is forwarded, never rebuilt")
 
-			w := do(t, router, authedReq("GET", labelTarget, nil))
-			assert.Equal(t, "miss", w.Header().Get(cacheHeader), method+" must flush the repo's labels")
+			for _, target := range []string{labelTarget, "/repos/org1/repo1/labels/Auto-PR-Merge"} {
+				w := do(t, router, authedReq("GET", target, nil))
+				assert.Equal(t, "miss", w.Header().Get(cacheHeader), "%s must drop %s", method, target)
+			}
 		})
 	}
 }
 
-// Shape guards: anything the route does not model forwards with a counted
-// reason instead of vanishing.
+// A shape the engine refuses carries its passthrough header. A path no route
+// declares reaches the proxy with no cache header.
 func TestEngineLabel_ShapeGuardsPassThrough(t *testing.T) {
 	router, _, _, u := respCacheStack(t)
 
 	// A query parameter (the endpoint takes none).
 	w := do(t, router, authedReq("GET", labelTarget+"?per_page=1", nil))
 	require.Equal(t, http.StatusOK, w.Code)
-	assert.Empty(t, w.Header().Get(cacheHeader))
+	assert.Equal(t, "passthrough", w.Header().Get(cacheHeader))
 
 	// A non-default Accept.
 	req := authedReq("GET", labelTarget, nil)
 	req.Header.Set("Accept", "application/vnd.github.raw")
 	w = do(t, router, req)
 	require.Equal(t, http.StatusOK, w.Code)
-	assert.Empty(t, w.Header().Get(cacheHeader))
+	assert.Equal(t, "passthrough", w.Header().Get(cacheHeader))
 
 	assert.Equal(t, int32(2), atomic.LoadInt32(&u.labelHits), "both must have reached GitHub")
 
@@ -146,8 +151,8 @@ func TestEngineLabel_ShapeGuardsPassThrough(t *testing.T) {
 	assert.Empty(t, wl.Header().Get(cacheHeader))
 }
 
-// The absent answer is deliberately NOT a cached verdict — see the header note
-// in respcache_labels.go. It must reach GitHub every time.
+// A missing label is relayed and not stored, so a label made a moment later
+// is served at once.
 func TestEngineLabel_AbsentIsNeverStored(t *testing.T) {
 	router, _, _, u := respCacheStack(t)
 	u.label = func(w http.ResponseWriter, _ *http.Request) {
@@ -159,7 +164,7 @@ func TestEngineLabel_AbsentIsNeverStored(t *testing.T) {
 	for i := 1; i <= 2; i++ {
 		w := do(t, router, authedReq("GET", labelTarget, nil))
 		require.Equal(t, http.StatusNotFound, w.Code)
-		assert.Empty(t, w.Header().Get(cacheHeader))
+		assert.NotEqual(t, "hit", w.Header().Get(cacheHeader))
 		assert.Equal(t, int32(i), atomic.LoadInt32(&u.labelHits))
 	}
 }

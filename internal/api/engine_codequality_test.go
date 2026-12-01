@@ -74,7 +74,7 @@ func TestEngineCodeQualitySetup_ProxiedWriteFlushes(t *testing.T) {
 			req := authedReq(method, codeQualityTarget, strings.NewReader(`{"state":"not-configured"}`))
 			wp := do(t, router, req)
 			require.Less(t, wp.Code, 500)
-			assert.Empty(t, wp.Header().Get(cacheHeader), "a write is proxied, never served from cache")
+			assert.Equal(t, "purge", wp.Header().Get(cacheHeader), "a write is proxied, never served from cache")
 
 			assert.Equal(t, "miss", do(t, router, authedReq("GET", codeQualityTarget, nil)).Header().Get(cacheHeader),
 				"a proxied write must flush the row")
@@ -89,7 +89,7 @@ func TestEngineCodeQualitySetup_RepositoryEventFlushes(t *testing.T) {
 	do(t, router, authedReq("GET", codeQualityTarget, nil))
 	require.Equal(t, "hit", do(t, router, authedReq("GET", codeQualityTarget, nil)).Header().Get(cacheHeader))
 
-	postWebhook(t, router, "repository", `{"action":"edited","repository":{"name":"repo1","owner":{"login":"org1"}}}`)
+	postWebhookJSON(t, router, "repository", map[string]any{"action": "edited", "repository": tagsRepo(1)})
 
 	assert.Equal(t, "miss", do(t, router, authedReq("GET", codeQualityTarget, nil)).Header().Get(cacheHeader))
 }
@@ -106,7 +106,7 @@ func TestEngineCodeQualitySetup_NonOKRelayedUnstored(t *testing.T) {
 	for i := 1; i <= 2; i++ {
 		w := do(t, router, authedReq("GET", codeQualityTarget, nil))
 		require.Equal(t, http.StatusForbidden, w.Code)
-		assert.Empty(t, w.Header().Get(cacheHeader))
+		assert.NotEqual(t, "hit", w.Header().Get(cacheHeader))
 		assert.Equal(t, int32(i), atomic.LoadInt32(&u.codeQualityHits), "a 403 must never be answered from cache")
 	}
 }
@@ -115,12 +115,12 @@ func TestEngineCodeQualitySetup_ShapeGuardsPassThrough(t *testing.T) {
 	router, _, _, _ := respCacheStack(t)
 
 	w := do(t, router, authedReq("GET", codeQualityTarget+"?x=1", nil))
-	assert.Empty(t, w.Header().Get(cacheHeader), "the endpoint takes no parameters, so any is unmodeled")
+	assert.Equal(t, "passthrough", w.Header().Get(cacheHeader), "the endpoint takes no parameters, so any is unmodeled")
 
 	req := httptest.NewRequest("GET", codeQualityTarget, nil)
 	req.Header.Set("Authorization", "Bearer "+testToken)
 	req.Header.Set("Accept", "application/vnd.github.raw")
-	assert.Empty(t, do(t, router, req).Header().Get(cacheHeader))
+	assert.Equal(t, "passthrough", do(t, router, req).Header().Get(cacheHeader))
 }
 
 //go:embed testdata/default-code-quality-upstream.json

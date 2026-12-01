@@ -33,7 +33,6 @@ func (d *WebhookDispatcher) invalidateResponseCaches(ctx context.Context, event 
 		}
 		scope := owner + "/" + repo
 		flush("contents cache", scope, d.store.InvalidateContentsCache(ctx, owner, repo))
-		flush("readme cache", scope, d.store.InvalidateReadmeCache(ctx, owner, repo))
 		flush("owner repos cache", scope, d.store.InvalidateOwnerReposCache(ctx, owner))
 		flush("org property values cache", scope, d.store.InvalidateOrgPropertyValues(ctx, owner))
 		flush("commits list cache", scope, d.store.InvalidateCommitsListCache(ctx, owner, repo))
@@ -52,8 +51,6 @@ func (d *WebhookDispatcher) invalidateResponseCaches(ctx context.Context, event 
 		flush("git ref cache", scope, d.store.InvalidateGitRefCache(ctx, owner, repo))
 		flush("workflow jobs cache", scope, d.store.InvalidateWorkflowJobsCache(ctx, owner, repo))
 		flush("pull commits cache", scope, d.store.InvalidatePullCommitsSnapshots(ctx, owner, repo))
-		flush("code quality setup cache", scope, d.store.InvalidateCodeQualitySetup(ctx, owner, repo))
-		flush("label cache", scope, d.store.InvalidateLabelCache(ctx, owner, repo))
 		flush("hooks cache", scope, d.store.InvalidateHooksForTarget(ctx, ghdata.RepoHooksTarget(owner, repo)))
 		flush("check run cache", scope, d.store.InvalidateCheckRunCacheByRepo(ctx, owner, repo))
 		flush("matching refs cache", scope, d.store.InvalidateMatchingRefsCache(ctx, owner, repo))
@@ -64,7 +61,6 @@ func (d *WebhookDispatcher) invalidateResponseCaches(ctx context.Context, event 
 		if owner == "" || repo == "" {
 			return
 		}
-		flush("label cache", owner+"/"+repo, d.store.InvalidateLabelCache(ctx, owner, repo))
 		// A rename or recolor changes list entries, and the payload does not say which pages hold the label.
 		flush("pulls snapshots", owner+"/"+repo, d.store.InvalidateRepoAnswersOfKind(ctx, owner, repo, ghdata.RepoAnswerKindPullsSnapshot))
 		// Issue documents embed whole label objects; the payload names one label, not the issues that carry it.
@@ -193,7 +189,6 @@ func (d *WebhookDispatcher) invalidateForPush(ctx context.Context, event webhook
 	case refName == "":
 		// Unparseable payload, or a ref that is neither a branch nor a tag: no per-ref signal, so every ref-relative cache flushes repo-wide.
 		flush("contents cache", scope, d.store.InvalidateContentsCache(ctx, owner, repo))
-		flush("readme cache", scope, d.store.InvalidateReadmeCache(ctx, owner, repo))
 		flush("commits list cache", scope, d.store.InvalidateCommitsListCache(ctx, owner, repo))
 		d.flushCommitsAnswers(ctx, scope, owner, repo, nil)
 		flush("compare cache", scope, d.store.InvalidateCompareCache(ctx, owner, repo))
@@ -210,7 +205,6 @@ func (d *WebhookDispatcher) invalidateForPush(ctx context.Context, event webhook
 		// payload does not say which branch is the default.
 		if defaultBranch == "" {
 			flush("contents cache", scope, d.store.InvalidateContentsCache(ctx, owner, repo))
-			flush("readme cache", scope, d.store.InvalidateReadmeCache(ctx, owner, repo))
 			flush("commits list cache", scope, d.store.InvalidateCommitsListCache(ctx, owner, repo))
 			d.flushCommitsAnswers(ctx, scope, owner, repo, nil)
 		} else {
@@ -220,8 +214,6 @@ func (d *WebhookDispatcher) invalidateForPush(ctx context.Context, event webhook
 			}
 			for _, ref := range refs {
 				flush("contents cache", scope, d.store.InvalidateContentsForRef(ctx, owner, repo, ref))
-				// readme rows key the requested ref as contents rows do, so they share the grain.
-				flush("readme cache", scope, d.store.InvalidateReadmeForRef(ctx, owner, repo, ref))
 				flush("commits list cache", scope, d.store.InvalidateCommitsListForRef(ctx, owner, repo, ref))
 				d.flushCommitsAnswers(ctx, scope, owner, repo, []string{ref})
 			}
