@@ -53,6 +53,32 @@ The router passes the engine the principal `requireAuth` resolved. The spec ther
 - An id that is too long or holds a control byte reaches the router's fallback, which forwards it with the reason `unrouted` and without `requireAuth`. The handler forwarded it with the reason `unmodeled-path`.
 - The `workflows_cache` table stays in the schema and nothing reads it.
 
+## The labels
+
+`GET /repos/{owner}/{repo}/labels/{name}` is on the engine. `PATCH` and `DELETE` on the same path are `<purge>` declarations. Differences from the old handler:
+
+- A write drops the rows after GitHub accepts it. The handler dropped them before it forwarded, so a refused write cost one miss.
+- The engine keeps GitHub's answer less its `url`. An answer with no `name` is stored. The handler passed it through.
+- The `label_cache` table stays in the schema and nothing reads it.
+
+## The Code Quality setup
+
+`GET /repos/{owner}/{repo}/code-quality/setup` is on the engine. Each write method is a `<purge>`. Differences from the old handler:
+
+- A 403 is the caller's own refusal. The engine remembers it for that token for the deny window. The handler relayed every 403 and asked again on the next request.
+- An answer with no `state` is stored, and `languages` is served as GitHub sent it. The handler passed the first through and always served an array.
+- The `code_quality_setup_cache` table stays in the schema and nothing reads it.
+
+## The READMEs
+
+`GET /repos/{owner}/{repo}/readme` and `.../readme/{dir}` are on the engine, as the resources `readme` and `readme_dir`. Differences from the old handler:
+
+- A push drops the pushed ref under each spelling through `<key each="true">`. That keeps the old per-ref grain.
+- The engine keeps GitHub's content object less every URL key and `_links`. The handler rebuilt a fixed set of fields.
+- An answer that is not a base64 file, such as the oversized form, is stored. The handler passed it through.
+- A 404 keeps GitHub's own body less `documentation_url`. The handler wrote its own body.
+- The `readme_cache` table stays in the schema and nothing reads it.
+
 ## The branch rules
 
 `GET /repos/{owner}/{repo}/rules/branches/{branch}` is the second route on the engine. Differences from the old handler:

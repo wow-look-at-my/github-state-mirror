@@ -12,8 +12,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The single label, served by the embedded engine. The default body is GitHub's documented `label`
-// schema with its url field present, so the drop rule has something to drop.
+// The label, served by the embedded engine. The default body is GitHub's
+// documented `label` schema with its url field present, so the drop rule has
+// something to drop.
 
 func defaultLabelUpstream(w http.ResponseWriter, r *http.Request) {
 	name := r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]

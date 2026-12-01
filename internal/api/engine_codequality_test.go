@@ -94,20 +94,35 @@ func TestEngineCodeQualitySetup_RepositoryEventFlushes(t *testing.T) {
 	assert.Equal(t, "miss", do(t, router, authedReq("GET", codeQualityTarget, nil)).Header().Get(cacheHeader))
 }
 
-// A ("not available for this caller") is relayed and never stored: nothing
-// observable would tell us when the feature becomes available.
-func TestEngineCodeQualitySetup_NonOKRelayedUnstored(t *testing.T) {
+// The engine remembers it for that token for the deny window, and never
+// stores it as the repository's answer.
+func TestEngineCodeQualitySetup_ForbiddenIsTheCallersOwnRefusal(t *testing.T) {
 	router, _, _, u := respCacheStack(t)
 	u.codeQuality = func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusForbidden)
 		_, _ = w.Write([]byte(`{"message":"Code Quality is not available for this repository"}`))
 	}
 
-	for i := 1; i <= 2; i++ {
+	for range 2 {
 		w := do(t, router, authedReq("GET", codeQualityTarget, nil))
 		require.Equal(t, http.StatusForbidden, w.Code)
 		assert.NotEqual(t, "hit", w.Header().Get(cacheHeader))
-		assert.Equal(t, int32(i), atomic.LoadInt32(&u.codeQualityHits), "a 403 must never be answered from cache")
+	}
+	assert.Equal(t, int32(1), atomic.LoadInt32(&u.codeQualityHits), "the token's refusal is remembered for the deny window")
+}
+
+func TestEngineCodeQualitySetup_NotFoundRelayedUnstored(t *testing.T) {
+	router, _, _, u := respCacheStack(t)
+	u.codeQuality = func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"message":"Not Found"}`))
+	}
+
+	for i := 1; i <= 2; i++ {
+		w := do(t, router, authedReq("GET", codeQualityTarget, nil))
+		require.Equal(t, http.StatusNotFound, w.Code)
+		assert.NotEqual(t, "hit", w.Header().Get(cacheHeader))
+		assert.Equal(t, int32(i), atomic.LoadInt32(&u.codeQualityHits))
 	}
 }
 
