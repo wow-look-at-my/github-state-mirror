@@ -33,6 +33,7 @@ func TestCachedRepo_SeededPublicRowHit(t *testing.T) {
 		DefaultBranch: sql.NullString{String: "main", Valid: true},
 		OwnerLogin:    sql.NullString{String: "org1", Valid: true},
 		IsFork:        sql.NullInt64{Int64: 0, Valid: true},
+		GithubID:      sql.NullInt64{Int64: 1000001, Valid: true},
 	}))
 
 	w := do(t, router, authedReq("GET", "/repos/org1/pub", nil))
@@ -44,7 +45,45 @@ func TestCachedRepo_SeededPublicRowHit(t *testing.T) {
 
 	var body map[string]any
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
-	assert.Len(t, body, 9, "the rebuild emits exactly the nine modeled keys (no url, no pushed_at, no id)")
+	assert.Len(t, body, 10, "the rebuild emits exactly the ten modeled keys (no url, no pushed_at)")
+}
+
+// TestCachedRepo_MissingIDFetches: a row complete in every other field but
+// with no repository id cannot answer the read. A consumer pins by id, and
+// the GraphQL org fetch carries none. The read fails closed and fetches with
+// the caller's token. The absorbed object carries the id and heals it.
+func TestCachedRepo_MissingIDFetches(t *testing.T) {
+	router, store, _, u := respCacheStack(t)
+
+	require.NoError(t, store.UpsertRepo(context.Background(), dbgen.Repo{
+		Owner: "org1", Name: "pub", NameWithOwner: "org1/pub", Url: "u",
+		Visibility:    ghdata.VisibilityPublic,
+		DefaultBranch: sql.NullString{String: "main", Valid: true},
+		OwnerLogin:    sql.NullString{String: "org1", Valid: true},
+		IsFork:        sql.NullInt64{Int64: 0, Valid: true},
+	}))
+	u.probe = func(w http.ResponseWriter, r *http.Request) {
+		writeGitHubJSON(w, map[string]any{
+			"id": 1000001, "name": "pub", "full_name": "org1/pub",
+			"private": false, "visibility": "public", "default_branch": "main",
+			"fork": false, "owner": map[string]any{"login": "org1"},
+		})
+	}
+
+	w := do(t, router, authedReq("GET", "/repos/org1/pub", nil))
+	require.Equal(t, http.StatusOK, w.Code)
+	assert.Equal(t, "miss", w.Header().Get(cacheHeader), "a row with no repository id must fetch")
+	assert.Equal(t, int32(1), atomic.LoadInt32(&u.probeHits), "one upstream call: the miss fetch")
+	assertNoURLKeys(t, w.Body.Bytes())
+
+	var body map[string]any
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
+	assert.EqualValues(t, 1000001, body["id"], "the fetched id is emitted")
+
+	w2 := do(t, router, authedReq("GET", "/repos/org1/pub", nil))
+	assert.Equal(t, "hit", w2.Header().Get(cacheHeader), "the absorbed id heals the row")
+	assert.Equal(t, w.Body.String(), w2.Body.String())
+	assert.Equal(t, int32(1), atomic.LoadInt32(&u.probeHits), "no further upstream calls")
 }
 
 // A fork's read names its parent by full_name and default branch; the
@@ -53,7 +92,7 @@ func TestCachedRepo_ForkNamesItsParent(t *testing.T) {
 	router, _, _, u := respCacheStack(t)
 	u.probe = func(w http.ResponseWriter, r *http.Request) {
 		writeGitHubJSON(w, map[string]any{
-			"name": "fork1", "full_name": "org1/fork1", "private": true, "visibility": "private",
+			"id": 1000002, "name": "fork1", "full_name": "org1/fork1", "private": true, "visibility": "private",
 			"default_branch": "dev", "fork": true, "owner": map[string]any{"login": "org1"},
 			"parent": map[string]any{
 				"full_name": "up/stream", "default_branch": "main",
@@ -82,7 +121,7 @@ func TestCachedRepo_ForkWithNoParentFetches(t *testing.T) {
 	}))
 	u.probe = func(w http.ResponseWriter, r *http.Request) {
 		writeGitHubJSON(w, map[string]any{
-			"name": "fork1", "full_name": "org1/fork1", "private": false, "visibility": "public",
+			"id": 1000003, "name": "fork1", "full_name": "org1/fork1", "private": false, "visibility": "public",
 			"default_branch": "dev", "fork": true, "owner": map[string]any{"login": "org1"},
 			"parent": map[string]any{"full_name": "up/stream", "default_branch": "main"},
 		})

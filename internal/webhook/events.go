@@ -110,6 +110,7 @@ func ParseEvent(eventType string, payload []byte) Event {
 // GraphQL org query) DO carry visibility, so this is the reveal layer's main
 // source of public/private truth.
 type repositoryObject struct {
+	ID            int64  `json:"id"`
 	Name          string `json:"name"`
 	FullName      string `json:"full_name"`
 	Private       *bool  `json:"private"`
@@ -163,6 +164,9 @@ func (r *repositoryObject) toRepo() (dbgen.Repo, bool) {
 	}
 	if r.Fork != nil {
 		out.IsFork = sql.NullInt64{Int64: boolToInt(*r.Fork), Valid: true}
+	}
+	if r.ID != 0 {
+		out.GithubID = sql.NullInt64{Int64: r.ID, Valid: true}
 	}
 	if r.Parent != nil && r.Parent.FullName != "" && r.Parent.DefaultBranch != "" {
 		out.ParentFullName = nullStr(r.Parent.FullName)

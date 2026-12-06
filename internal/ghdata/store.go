@@ -427,6 +427,7 @@ func repoToParams(r dbgen.Repo) dbgen.UpsertRepoParams {
 		IsFork:              r.IsFork,
 		ParentFullName:      r.ParentFullName,
 		ParentDefaultBranch: r.ParentDefaultBranch,
+		GithubID:            r.GithubID,
 	}
 }
 

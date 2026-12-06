@@ -125,7 +125,7 @@ func newRespCacheUpstream() *respCacheUpstream {
 	u.probe = func(w http.ResponseWriter, r *http.Request) {
 		parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/repos/"), "/")
 		writeGitHubJSON(w, map[string]any{
-			"name": parts[1], "full_name": parts[0] + "/" + parts[1],
+			"id": 1000001, "name": parts[1], "full_name": parts[0] + "/" + parts[1],
 			"private": true, "visibility": "private",
 			"html_url":       "https://github.com/" + parts[0] + "/" + parts[1],
 			"default_branch": "main", "fork": false,

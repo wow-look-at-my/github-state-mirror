@@ -91,6 +91,7 @@ CREATE TABLE repos (
     is_fork               INTEGER,  -- NULL unknown | 0 | 1; the GraphQL org fetch does not carry it
     parent_full_name      TEXT,     -- a fork's parent, learned only from a REST repo object
     parent_default_branch TEXT,
+    github_id             INTEGER,  -- NULL unknown; the GraphQL org fetch does not carry it
     PRIMARY KEY (owner, name)
 );
 
