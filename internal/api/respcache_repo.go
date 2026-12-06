@@ -101,9 +101,9 @@ func repoRowComplete(row dbgen.Repo) bool {
 }
 
 // repoRowCompleteWithParent reports whether the row has every field the bare
-// read emits, a fork's parent among them.
+// read emits, the repository id and a fork's parent among them.
 func repoRowCompleteWithParent(row dbgen.Repo) bool {
-	return repoRowComplete(row) &&
+	return repoRowComplete(row) && row.GithubID.Valid &&
 		(row.IsFork.Int64 == 0 || (row.ParentFullName.String != "" && row.ParentDefaultBranch.String != ""))
 }
 
@@ -112,6 +112,7 @@ func repoRowCompleteWithParent(row dbgen.Repo) bool {
 // served shape is identical regardless of cache state.
 func (h *handlers) serveRepoMeta(w http.ResponseWriter, r *http.Request, row dbgen.Repo, hit bool) {
 	meta := renderRepoMeta(row)
+	meta.ID = row.GithubID.Int64
 	if meta.Fork {
 		meta.Parent = &repoMetaParentJSON{FullName: row.ParentFullName.String, DefaultBranch: row.ParentDefaultBranch.String}
 	}
@@ -141,9 +142,11 @@ type repoMetaParentJSON struct {
 
 // repoMetaJSON is the trimmed rebuild of a bare repository read: exactly the
 // state fields truth holds and consumers read. private is derived (GitHub
-// REST reports private=true for internal repos too); url/pushed_at/id and
+// REST reports private=true for internal repos too); url/pushed_at and
 // every *_url field stay dropped, the parent's clone_url included.
 type repoMetaJSON struct {
+	// A consumer pins a repository by ID, which survives a rename. A listing item has none.
+	ID            int64               `json:"id,omitempty"`
 	Name          string              `json:"name"`
 	FullName      string              `json:"full_name"`
 	Owner         repoMetaOwnerJSON   `json:"owner"`
